@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Folder Sync — Select Source & Destination</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#06b6d4;--muted:#9aa4b2;color-scheme:dark}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{background:linear-gradient(180deg,#071021 0%,#071827 100%);display:flex;align-items:center;justify-content:center;padding:24px}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:20px;max-width:880px;width:100%;box-shadow:0 8px 30px rgba(2,6,23,0.6);border:1px solid rgba(255,255,255,0.03)}
+    h1{margin:0 0 6px;font-size:20px}
+    p.lead{margin:0 0 18px;color:var(--muted);font-size:13px}
+    .row{display:grid;grid-template-columns:1fr 140px;gap:12px;align-items:center;margin-bottom:12px}
+    label{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}
+    input[type=text]{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:#dbeafe}
+    button{padding:10px 12px;border-radius:8px;border:0;background:var(--accent);color:#042027;font-weight:600;cursor:pointer}
+    .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted)}
+    .controls{display:flex;gap:8px;margin-top:10px}
+    .status{margin-top:14px;padding:10px;border-radius:8px;background:rgba(255,255,255,0.02);font-size:13px;color:var(--muted)}
+    .small{font-size:12px;color:var(--muted)}
+    .footer{display:flex;justify-content:space-between;align-items:center;margin-top:16px}
+    pre{background:#02111a;padding:10px;border-radius:8px;color:#9ad8e0;overflow:auto}
+    .filepick{display:none}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Folder Sync — UI</h1>
+    <p class="lead">Use this page to change the Source and Destination folder paths for your sync service. The page saves settings locally and can POST them to a local backend.</p>
+
+    <div>
+      <div class="row">
+        <div>
+          <label for="sourcePath">Source folder path</label>
+          <input id="sourcePath" type="text" placeholder="e.g. C:\\Users\\You\\Source" />
+          <div class="small">You can type a full path or use the folder picker button.</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
+          <button id="pickSource">Pick...</button>
+          <button id="testSource" class="btn-ghost">Test</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="destPath">Destination folder path</label>
+          <input id="destPath" type="text" placeholder="e.g. E:\\Backup\\Dest" />
+          <div class="small">Type full path or use the picker.</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;align-items:stretch">
+          <button id="pickDest">Pick...</button>
+          <button id="testDest" class="btn-ghost">Test</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button id="save">Save locally</button>
+        <button id="send" class="btn-ghost">Send to local server</button>
+        <button id="start" class="btn-ghost">Start Sync</button>
+        <button id="stop" class="btn-ghost">Stop Sync</button>
+      </div>
+
+      <div class="status" id="status">Status: idle</div>
+
+      <div style="margin-top:12px">
+        <details>
+          <summary class="small">Integration notes (click to expand)</summary>
+          <div class="small" style="margin-top:8px">
+            This page is a front-end only tool. Browsers cannot write arbitrary filesystem paths or start background services directly.
+            To make the buttons work you should run a small local HTTP server (Node/Express) that exposes these endpoints:
+            <pre>
+POST /set-paths   { "source": "C:\\...", "destination": "E:\\..." }
+POST /start       - start the watcher/service
+POST /stop        - stop the watcher/service
+GET  /status      - return JSON status
+            </pre>
+            The page will POST JSON to <code>http://localhost:3000</code> by default. You can change the server origin in the source of this page.
+          </div>
+        </details>
+      </div>
+
+    </div>
+
+    <!-- invisible folder inputs used for "Pick" buttons - browser supports webkitdirectory in Chromium-based browsers -->
+    <input id="sourcePicker" class="filepick" type="file" webkitdirectory directory multiple />
+    <input id="destPicker" class="filepick" type="file" webkitdirectory directory multiple />
+
+    <div class="footer">
+      <div class="small">Saved to: <span id="savedInfo">not saved</span></div>
+      <div class="small">Local server: <span id="serverOrigin">http://localhost:3000</span></div>
+    </div>
+  </main>
+
+  <script>
+    // Config
+    const SERVER_ORIGIN = localStorage.getItem('serverOrigin') || 'http://localhost:3000';
+    document.getElementById('serverOrigin').textContent = SERVER_ORIGIN;
+
+    // Elements
+    const sourcePathInput = document.getElementById('sourcePath');
+    const destPathInput = document.getElementById('destPath');
+    const pickSourceBtn = document.getElementById('pickSource');
+    const pickDestBtn = document.getElementById('pickDest');
+    const sourcePicker = document.getElementById('sourcePicker');
+    const destPicker = document.getElementById('destPicker');
+    const saveBtn = document.getElementById('save');
+    const sendBtn = document.getElementById('send');
+    const startBtn = document.getElementById('start');
+    const stopBtn = document.getElementById('stop');
+    const statusEl = document.getElementById('status');
+    const savedInfo = document.getElementById('savedInfo');
+
+    // Load saved
+    function loadSaved(){
+      const s = localStorage.getItem('sync.source') || '';
+      const d = localStorage.getItem('sync.destination') || '';
+      sourcePathInput.value = s;
+      destPathInput.value = d;
+      savedInfo.textContent = (s || d) ? 'found' : 'not saved';
+    }
+    loadSaved();
+
+    // Folder pickers: browsers will not expose full system path for security, so we use the selected folder's first file's webkitRelativePath to infer a folder name
+    pickSourceBtn.addEventListener('click', ()=> sourcePicker.click());
+    pickDestBtn.addEventListener('click', ()=> destPicker.click());
+
+    sourcePicker.addEventListener('change', (e)=>{
+      if(!e.target.files.length) return;
+      // infer folder name from first file's relative path
+      const p = e.target.files[0].webkitRelativePath || e.target.files[0].name;
+      const root = p.split('/')[0];
+      sourcePathInput.value = root;
+      status('Picked source folder: ' + root);
+    });
+
+    destPicker.addEventListener('change', (e)=>{
+      if(!e.target.files.length) return;
+      const p = e.target.files[0].webkitRelativePath || e.target.files[0].name;
+      const root = p.split('/')[0];
+      destPathInput.value = root;
+      status('Picked destination folder: ' + root);
+    });
+
+    // Save locally
+    saveBtn.addEventListener('click', ()=>{
+      localStorage.setItem('sync.source', sourcePathInput.value.trim());
+      localStorage.setItem('sync.destination', destPathInput.value.trim());
+      savedInfo.textContent = 'saved';
+      status('Saved to localStorage');
+    });
+
+    // Send to local server
+    async function postJson(path, body){
+      try{
+        const res = await fetch(SERVER_ORIGIN + path, {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+        });
+        const txt = await res.text();
+        status('Server responded: ' + (res.status + ' ' + txt));
+        return {ok: res.ok, status: res.status, text: txt};
+      }catch(err){
+        status('Error contacting server: ' + err.message);
+        return {ok:false, err:err};
+      }
+    }
+
+    sendBtn.addEventListener('click', async ()=>{
+      const s = sourcePathInput.value.trim();
+      const d = destPathInput.value.trim();
+      if(!s || !d){ status('Please provide both paths.'); return; }
+      await postJson('/set-paths', {source: s, destination: d});
+    });
+
+    startBtn.addEventListener('click', async ()=>{
+      await postJson('/start', {});
+    });
+    stopBtn.addEventListener('click', async ()=>{
+      await postJson('/stop', {});
+    });
+
+    document.getElementById('testSource').addEventListener('click', ()=> status('Source path currently: ' + sourcePathInput.value));
+    document.getElementById('testDest').addEventListener('click', ()=> status('Destination path currently: ' + destPathInput.value));
+
+    function status(t){ statusEl.textContent = 'Status: ' + t; }
+
+    // Optional: ping /status on load
+    (async function ping(){
+      try{
+        const res = await fetch(SERVER_ORIGIN + '/status');
+        if(res.ok){ const json = await res.json(); status('Server status: ' + (json.status || JSON.stringify(json))); }
+      }catch(e){ /* silent */ }
+    })();
+  </script>
+</body>
+</html>
